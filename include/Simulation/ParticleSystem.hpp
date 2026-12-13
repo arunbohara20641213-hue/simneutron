@@ -55,7 +55,8 @@ public:
      * @param maxVelocity Maximum allowed velocity [m/s]
      */
     void step(double dt, IntegrationMethod method,
-              double starMass, double starRadius, double maxVelocity);
+              double starMass, double starRadius, double maxVelocity,
+              bool useRelativistic = false);
 
     /**
      * Compute gravitational acceleration for a particle.
@@ -64,6 +65,17 @@ public:
      * @return Acceleration [m/s^2]
      */
     glm::dvec3 computeAcceleration(const Particle& p, double starMass) const;
+
+/** Compute Schwarzschild-corrected relativistic acceleration for a particle.
+ * Uses the effective-potential correction:
+ *   a_rel = -3 G M L^2 / (c^2 r^4) * r_hat
+ * where L is the specific angular momentum |r x v| and r_hat = r/|r|.
+ * This produces orbital precession and inward drift near compact objects.
+ * @param p Particle
+ * @param starMass Central mass [kg]
+ * @return Relativistic acceleration [m/s^2]
+ */
+glm::dvec3 computeRelativisticAcceleration(const Particle& p, double starMass) const;
 
     /**
      * Check for NaN/Inf in particle state.
@@ -88,9 +100,9 @@ public:
     std::size_t capacity() const { return particles_.size(); }
 
 private:
-    void stepEuler(double dt, double starMass, double starRadius, double maxVelocity);
-    void stepVerlet(double dt, double starMass, double starRadius, double maxVelocity);
-    void stepRK4(double dt, double starMass, double starRadius, double maxVelocity);
+    void stepEuler(double dt, double starMass, double starRadius, double maxVelocity, bool useRelativistic);
+    void stepVerlet(double dt, double starMass, double starRadius, double maxVelocity, bool useRelativistic);
+    void stepRK4(double dt, double starMass, double starRadius, double maxVelocity, bool useRelativistic);
 
     void applyBoundary(Particle& p, double starRadius, double maxVelocity);
 
@@ -98,3 +110,4 @@ private:
 };
 
 } // namespace nsim::simulation
+

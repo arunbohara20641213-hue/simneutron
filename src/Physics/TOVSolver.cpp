@@ -6,10 +6,6 @@
 #include <cmath>
 #include <limits>
 
-#ifndef M_PI
-#define M_PI 3.14159265358979323846
-#endif
-
 namespace nsim::physics {
 
 namespace {
@@ -19,6 +15,10 @@ constexpr double PRESSURE_FRACTION = 1e-6;
 
 // Maximum number of radial steps to prevent runaway
 constexpr int MAX_STEPS = 100000;
+
+// Pi constant (C++20 std::numbers::pi is not consistently available
+// across all MinGW toolchains; use a local literal for portability)
+constexpr double PI = 3.14159265358979323846;
 
 } // namespace
 
@@ -37,7 +37,7 @@ TOVResult TOVSolver::solve(double centralDensity) const {
     // Start slightly off-center to avoid singularity at r=0
     const double r0 = dr_ * 0.5;
     double r = r0;
-    double m = (4.0 / 3.0) * M_PI * r0 * r0 * r0 * centralDensity;
+    double m = (4.0 / 3.0) * PI * r0 * r0 * r0 * centralDensity;
     double P = result.centralPressure;
 
     result.r.push_back(r);
@@ -57,14 +57,14 @@ TOVResult TOVSolver::solve(double centralDensity) const {
         const double r3 = r2 * r;
         const double Pc2 = P / (c * c);
 
-        const double dmdr = 4.0 * M_PI * r2 * rho;
+        const double dmdr = 4.0 * PI * r2 * rho;
         const double denom = r2 * (1.0 - 2.0 * G * m / (r * c * c));
         if (denom <= 0.0) {
             // Reached the Schwarzschild radius - star would collapse
             result.collapsed = true;
             break;
         }
-        const double dPdr = -G * (rho + Pc2) * (m + 4.0 * M_PI * r3 * Pc2) / denom;
+        const double dPdr = -G * (rho + Pc2) * (m + 4.0 * PI * r3 * Pc2) / denom;
 
         // RK4 integration
         const double k1_m = dmdr;
@@ -82,8 +82,8 @@ TOVResult TOVSolver::solve(double centralDensity) const {
             result.collapsed = true;
             break;
         }
-        const double k2_m = 4.0 * M_PI * r2_mid * rho_mid;
-        const double k2_P = -G * (rho_mid + Pc2_mid) * (m_mid + 4.0 * M_PI * r3_mid * Pc2_mid) / denom_mid;
+        const double k2_m = 4.0 * PI * r2_mid * rho_mid;
+        const double k2_P = -G * (rho_mid + Pc2_mid) * (m_mid + 4.0 * PI * r3_mid * Pc2_mid) / denom_mid;
 
         const double m_mid2 = m + 0.5 * dr_ * k2_m;
         const double P_mid2 = P + 0.5 * dr_ * k2_P;
@@ -96,8 +96,8 @@ TOVResult TOVSolver::solve(double centralDensity) const {
             result.collapsed = true;
             break;
         }
-        const double k3_m = 4.0 * M_PI * r2_mid2 * rho_mid2;
-        const double k3_P = -G * (rho_mid2 + Pc2_mid2) * (m_mid2 + 4.0 * M_PI * r3_mid2 * Pc2_mid2) / denom_mid2;
+        const double k3_m = 4.0 * PI * r2_mid2 * rho_mid2;
+        const double k3_P = -G * (rho_mid2 + Pc2_mid2) * (m_mid2 + 4.0 * PI * r3_mid2 * Pc2_mid2) / denom_mid2;
 
         const double r_next = r + dr_;
         const double m_next = m + dr_ * k3_m;
@@ -111,8 +111,8 @@ TOVResult TOVSolver::solve(double centralDensity) const {
             result.collapsed = true;
             break;
         }
-        const double k4_m = 4.0 * M_PI * r2_next * rho_next;
-        const double k4_P = -G * (rho_next + Pc2_next) * (m_next + 4.0 * M_PI * r3_next * Pc2_next) / denom_next;
+        const double k4_m = 4.0 * PI * r2_next * rho_next;
+        const double k4_P = -G * (rho_next + Pc2_next) * (m_next + 4.0 * PI * r3_next * Pc2_next) / denom_next;
 
         const double m_new = m + (dr_ / 6.0) * (k1_m + 2.0 * k2_m + 2.0 * k3_m + k4_m);
         const double P_new = P + (dr_ / 6.0) * (k1_P + 2.0 * k2_P + 2.0 * k3_P + k4_P);

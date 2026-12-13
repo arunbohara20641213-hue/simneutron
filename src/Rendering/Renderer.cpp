@@ -30,6 +30,18 @@ Renderer::~Renderer() {
     if (framebuffer_) {
         framebuffer_->destroy();
     }
+    if (particleVAO_ != 0) {
+        glDeleteVertexArrays(1, &particleVAO_);
+    }
+    if (particleVBO_ != 0) {
+        glDeleteBuffers(1, &particleVBO_);
+    }
+    if (photonVAO_ != 0) {
+        glDeleteVertexArrays(1, &photonVAO_);
+    }
+    if (photonVBO_ != 0) {
+        glDeleteBuffers(1, &photonVBO_);
+    }
 }
 
 void Renderer::init(int width, int height) {
@@ -73,6 +85,18 @@ void Renderer::init(int width, int height) {
         (assetDir / "disk.vert").string(),
         (assetDir / "disk.frag").string());
 
+    // Particle shader (point rendering)
+    particleShader_ = std::make_unique<Shader>();
+    particleShader_->loadFromFile(
+        (assetDir / "particle.vert").string(),
+        (assetDir / "particle.frag").string());
+
+    // Photon ray shader (gravitational lensing visualization)
+    photonShader_ = std::make_unique<Shader>();
+    photonShader_->loadFromFile(
+        (assetDir / "photon.vert").string(),
+        (assetDir / "photon.frag").string());
+
     // Star mesh: unit sphere, scaled by the model matrix to the star radius.
     starMesh_ = std::make_unique<Mesh>();
     starMesh_->createSphere(1.0f, 48, 24);
@@ -82,6 +106,12 @@ void Renderer::init(int width, int height) {
     diskMesh_ = std::make_unique<Mesh>();
     diskMesh_->createDisk(2.0f, 100.0f, 96);
     diskMesh_->upload();
+
+    // Initialize dynamic particle VBO
+    initParticles();
+
+    // Initialize photon ray paths
+    initPhotonRays();
 
     spdlog::info("Renderer initialized ({0}x{1})", width, height);
 }
@@ -142,6 +172,14 @@ void Renderer::render(const Simulation& sim, const Camera& camera) {
         diskMesh_->draw();
     }
 
+    // Render CPU-simulated particles as points
+    renderParticles(sim, camera);
+
+    // Render photon rays (gravitational lensing)
+    if (sim.params().photonRays) {
+        renderPhotonRays(sim, camera);
+    }
+
     // Present the HDR framebuffer to the default framebuffer.
     framebuffer_->unbind();
 
@@ -166,6 +204,186 @@ void Renderer::resize(int width, int height) {
     if (framebuffer_) {
         framebuffer_->resize(width, height);
     }
+}
+
+void Renderer::initParticles() {
+    // Create VAO + dynamic VBO for particle positions (GL_POINTS, 3 floats per vertex)
+    glGenVertexArrays(1, &particleVAO_);
+    glGenBuffers(1, &particleVBO_);
+
+    glBindVertexArray(particleVAO_);
+
+    glBindBuffer(GL_ARRAY_BUFFER, particleVBO_);
+    // Buffer will be uploaded each frame with glBufferSubData; start with a
+    // reasonable capacity for up to 20,000 particles.
+    constexpr std::size_t maxParticles = 20000;
+    glBufferData(GL_ARRAY_BUFFER, maxParticles * 3 * sizeof(float), nullptr,
+                 GL_DYNAMIC_DRAW);
+
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void*)0);
+    glEnableVertexAttribArray(0);
+
+    glBindVertexArray(0);
+    particleCapacity_ = maxParticles;
+
+    spdlog::info("Particle VBO initialized (capacity: {0} particles)", maxParticles);
+}
+
+void Renderer::renderParticles(const Simulation& sim, const Camera& camera) {
+    const auto& particles = sim.particles().particles();
+    const std::size_t activeCount = sim.particles().activeCount();
+    if (activeCount == 0 || !particleShader_) return;
+
+    // Gather active particle positions into a contiguous array
+    std::vector<float> positions;
+    positions.reserve(activeCount * 3);
+    for (const auto& p : particles) {
+        if (!p.active) continue;
+        // Convert from meters to world units (1 world unit = 1 km)
+        const float invKm = 0.001f;
+        positions.push_back(static_cast<float>(p.position.x) * invKm);
+        positions.push_back(static_cast<float>(p.position.y) * invKm);
+        positions.push_back(static_cast<float>(p.position.z) * invKm);
+    }
+
+    // Update dynamic VBO
+    glBindBuffer(GL_ARRAY_BUFFER, particleVBO_);
+    glBufferSubData(GL_ARRAY_BUFFER, 0,
+                    positions.size() * sizeof(float), positions.data());
+
+    // Draw
+    glEnable(GL_PROGRAM_POINT_SIZE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE); // particles don't write depth
+
+    particleShader_->use();
+    particleShader_->setMat4("view", camera.viewMatrix());
+    particleShader_->setMat4("projection", camera.projectionMatrix(
+        static_cast<float>(framebuffer_->width()) /
+        static_cast<float>(framebuffer_->height())));
+    particleShader_->setVec3("cameraPos", camera.position());
+    particleShader_->setVec3("color", glm::vec3(1.0f, 0.8f, 0.6f));
+    particleShader_->setFloat("pointSize", 2.0f);
+
+    glBindVertexArray(particleVAO_);
+    glDrawArrays(GL_POINTS, 0, static_cast<GLsizei>(activeCount));
+    glBindVertexArray(0);
+
+    // Restore state
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    glDisable(GL_PROGRAM_POINT_SIZE);
+}
+
+void Renderer::initPhotonRays() {
+    // Generate illustrative photon ray paths showing gravitational lensing.
+    // Rays originate from a source plane behind the star and are deflected
+    // by the Schwarzschild angle alpha = 4GM/(b c^2) at closest approach.
+    //
+    // This is an educational visualization, not a full geodesic integration.
+
+    using nsim::physics::G;
+    using nsim::physics::c;
+    using nsim::physics::M_sun;
+
+    const double starMass = 1.4 * M_sun; // default neutron star mass
+    const double rs = 2.0 * G * starMass / (c * c); // Schwarzschild radius
+
+    const int numRays = 12;
+    const int samplesPerRay = 40;
+    const double sourceZ = -300.0; // source plane behind star [km]
+    const double viewZ = 300.0;    // view plane [km]
+
+    std::vector<float> vertices;
+    vertices.reserve(numRays * samplesPerRay * 3);
+
+    photonRayOffsets_.clear();
+    photonRayOffsets_.reserve(numRays);
+
+    for (int i = 0; i < numRays; ++i) {
+        photonRayOffsets_.push_back(static_cast<int>(vertices.size() / 3));
+
+        // Impact parameter: from ~1.5 rs to ~10 rs
+        const double b = rs * (1.5 + i * 0.75);
+        const double bKm = b / 1000.0;
+
+        // Deflection angle (Schwarzschild weak-field approximation)
+        const double alpha = 4.0 * G * starMass / (b * c * c);
+
+        for (int s = 0; s < samplesPerRay; ++s) {
+            const double t = static_cast<double>(s) /
+                             static_cast<double>(samplesPerRay - 1);
+            const double z = sourceZ + t * (viewZ - sourceZ); // [km]
+
+            double x;
+            if (z < 0.0) {
+                // Incoming leg: straight line toward closest approach
+                x = bKm * (1.0 - t); // starts at b, ends at ~0 at z=0
+            } else {
+                // Outgoing leg: deflected by alpha
+                const double outgoingZ = z; // [km]
+                x = bKm * alpha * (outgoingZ / (viewZ / 2.0));
+                // Add some curvature near the star
+                x += bKm * std::exp(-std::abs(z) / 20.0) * 0.3;
+            }
+
+            vertices.push_back(static_cast<float>(x));
+            vertices.push_back(0.0f); // y = 0 (equatorial plane)
+            vertices.push_back(static_cast<float>(z));
+        }
+    }
+
+    glGenVertexArrays(1, &photonVAO_);
+    glGenBuffers(1, &photonVBO_);
+
+    glBindVertexArray(photonVAO_);
+    glBindBuffer(GL_ARRAY_BUFFER, photonVBO_);
+    glBufferData(GL_ARRAY_BUFFER, vertices.size() * sizeof(float),
+                 vertices.data(), GL_STATIC_DRAW);
+
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void*)0);
+    glEnableVertexAttribArray(0);
+
+    glBindVertexArray(0);
+    photonVertexCount_ = vertices.size() / 3;
+    photonSamplesPerRay_ = samplesPerRay;
+
+    spdlog::info("Photon rays initialized ({0} rays, {1} vertices)",
+                 numRays, photonVertexCount_);
+}
+
+void Renderer::renderPhotonRays(const Simulation& sim, const Camera& camera) {
+    (void)sim;
+    if (photonVertexCount_ == 0 || !photonShader_) return;
+
+    const float aspect = static_cast<float>(framebuffer_->width())
+                       / static_cast<float>(framebuffer_->height());
+    const glm::mat4 projection = camera.projectionMatrix(aspect);
+    const glm::mat4 view = camera.viewMatrix();
+
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);
+    glLineWidth(1.5f);
+
+    photonShader_->use();
+    photonShader_->setMat4("view", view);
+    photonShader_->setMat4("projection", projection);
+    photonShader_->setVec3("photonColor", glm::vec3(0.4f, 0.8f, 1.0f));
+
+    glBindVertexArray(photonVAO_);
+    // Draw each ray as a separate line strip (no unwanted connections
+    // between rays).
+    for (int offset : photonRayOffsets_) {
+        glDrawArrays(GL_LINE_STRIP, offset, photonSamplesPerRay_);
+    }
+    glBindVertexArray(0);
+
+    // Restore state
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    glLineWidth(1.0f);
 }
 
 } // namespace nsim::rendering

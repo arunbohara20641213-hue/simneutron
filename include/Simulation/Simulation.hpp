@@ -3,6 +3,7 @@
 #include "Simulation/ParticleSystem.hpp"
 #include "Simulation/AccretionDisk.hpp"
 #include "Simulation/NeutronStar.hpp"
+#include "Simulation/Config.hpp"
 #include "Physics/Constants.hpp"
 
 #include <glm/vec3.hpp>
@@ -44,6 +45,7 @@ struct SimulationParams {
 class Simulation {
 public:
     Simulation();
+    ~Simulation();
 
     /**
      * Advance the simulation by dt seconds.
@@ -89,11 +91,18 @@ public:
     SimulationParams& params() { return params_; }
     const SimulationParams& params() const { return params_; }
 
+    /** Reload parameters from disk. */
+    void reloadConfig();
+
+    /** Save current parameters to disk. */
+    void saveConfig() const;
+
 private:
     NeutronStar star_;
     ParticleSystem particles_;
     AccretionDisk disk_;
     SimulationParams params_;
+    Config config_;
     double simTime_ = 0.0;
     bool unstable_ = false;
 };

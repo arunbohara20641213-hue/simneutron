@@ -9,8 +9,23 @@
 namespace nsim::simulation {
 
 Simulation::Simulation()
-    : particles_(20000), disk_(particles_) {
+    : particles_(20000), disk_(particles_), config_("neutronstar_config.txt") {
+    // Load persisted parameters if a config file exists
+    config_.load(params_);
     spawnDisk();
+}
+
+Simulation::~Simulation() {
+    // Persist parameters on exit
+    config_.save(params_);
+}
+
+void Simulation::reloadConfig() {
+    config_.load(params_);
+}
+
+void Simulation::saveConfig() const {
+    config_.save(params_);
 }
 
 void Simulation::step(double dt) {
@@ -32,9 +47,9 @@ void Simulation::step(double dt) {
         // Update particles
         if (params_.newtonianGravity) {
             particles_.step(clampedDt, params_.method,
-                            star_.mass(), star_.radius(), params_.maxVelocity);
+                            star_.mass(), star_.radius(), params_.maxVelocity,
+                            params_.relativisticEffects);
         }
-
         // Update accretion disk
         if (params_.accretionDisk) {
             disk_.update(clampedDt, star_.mass(), params_.diskViscosity);
@@ -88,3 +103,4 @@ double Simulation::totalEnergy() const {
 }
 
 } // namespace nsim::simulation
+

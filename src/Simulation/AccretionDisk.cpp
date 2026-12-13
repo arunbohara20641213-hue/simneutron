@@ -50,6 +50,7 @@ void AccretionDisk::spawnDisk(double innerRadius, double outerRadius, int count,
 }
 
 void AccretionDisk::update(double dt, double starMass, double viscosity) {
+    (void)starMass; // reserved for future gravity-coupled drift model
     if (!enabled_) return;
 
     for (auto& p : particles_.particles()) {

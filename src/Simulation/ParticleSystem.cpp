@@ -45,6 +45,29 @@ glm::dvec3 ParticleSystem::computeAcceleration(const Particle& p, double starMas
     return physics::gravity::accelerationVector(starMass, p.position);
 }
 
+glm::dvec3 ParticleSystem::computeRelativisticAcceleration(const Particle& p, double starMass) const {
+    const glm::dvec3 r = p.position;
+    const double rLen = glm::length(r);
+    if (rLen <= 0.0) {
+        return glm::dvec3(0.0);
+    }
+
+    // Newtonian acceleration
+    const glm::dvec3 aNewton = physics::gravity::accelerationVector(starMass, r);
+
+    // Schwarzschild effective-potential correction:
+    //   a_rel = -3 G M L^2 / (c^2 r^4) * r_hat
+    // where L = |r x v| is specific angular momentum
+    const glm::dvec3 r_hat = r / rLen;
+    const glm::dvec3 L = glm::cross(r, p.velocity); // specific angular momentum [m^2/s]
+    const double L2 = glm::dot(L, L);
+
+    const double factor = -3.0 * physics::G * starMass * L2 /
+                          (physics::c * physics::c * rLen * rLen * rLen * rLen);
+
+    return aNewton + factor * r_hat;
+}
+
 void ParticleSystem::applyBoundary(Particle& p, double starRadius, double maxVelocity) {
     // Remove particles that fall inside the star
     const double r = glm::length(p.position);
@@ -60,11 +83,11 @@ void ParticleSystem::applyBoundary(Particle& p, double starRadius, double maxVel
     }
 }
 
-void ParticleSystem::stepEuler(double dt, double starMass, double starRadius, double maxVelocity) {
+void ParticleSystem::stepEuler(double dt, double starMass, double starRadius, double maxVelocity, bool useRelativistic) {
     for (auto& p : particles_) {
         if (!p.active) continue;
 
-        p.acceleration = computeAcceleration(p, starMass);
+        p.acceleration = useRelativistic ? computeRelativisticAcceleration(p, starMass) : computeAcceleration(p, starMass);
         p.velocity += p.acceleration * dt;
         p.position += p.velocity * dt;
         p.lifetime -= dt;
@@ -76,14 +99,14 @@ void ParticleSystem::stepEuler(double dt, double starMass, double starRadius, do
     }
 }
 
-void ParticleSystem::stepVerlet(double dt, double starMass, double starRadius, double maxVelocity) {
+void ParticleSystem::stepVerlet(double dt, double starMass, double starRadius, double maxVelocity, bool useRelativistic) {
     for (auto& p : particles_) {
         if (!p.active) continue;
 
         // Velocity Verlet
-        const glm::dvec3 a0 = computeAcceleration(p, starMass);
+        const glm::dvec3 a0 = useRelativistic ? computeRelativisticAcceleration(p, starMass) : computeAcceleration(p, starMass);
         p.position += p.velocity * dt + 0.5 * a0 * dt * dt;
-        const glm::dvec3 a1 = computeAcceleration(p, starMass);
+        const glm::dvec3 a1 = useRelativistic ? computeRelativisticAcceleration(p, starMass) : computeAcceleration(p, starMass);
         p.velocity += 0.5 * (a0 + a1) * dt;
         p.lifetime -= dt;
 
@@ -94,12 +117,12 @@ void ParticleSystem::stepVerlet(double dt, double starMass, double starRadius, d
     }
 }
 
-void ParticleSystem::stepRK4(double dt, double starMass, double starRadius, double maxVelocity) {
+void ParticleSystem::stepRK4(double dt, double starMass, double starRadius, double maxVelocity, bool useRelativistic) {
     for (auto& p : particles_) {
         if (!p.active) continue;
 
         // RK4 integration
-        const glm::dvec3 k1v = computeAcceleration(p, starMass);
+        const glm::dvec3 k1v = useRelativistic ? computeRelativisticAcceleration(p, starMass) : computeAcceleration(p, starMass);
         const glm::dvec3 k1x = p.velocity;
 
         const glm::dvec3 v2 = p.velocity + 0.5 * dt * k1v;
@@ -107,7 +130,7 @@ void ParticleSystem::stepRK4(double dt, double starMass, double starRadius, doub
         Particle tmp2 = p;
         tmp2.position = x2;
         tmp2.velocity = v2;
-        const glm::dvec3 k2v = computeAcceleration(tmp2, starMass);
+        const glm::dvec3 k2v = useRelativistic ? computeRelativisticAcceleration(tmp2, starMass) : computeAcceleration(tmp2, starMass);
         const glm::dvec3 k2x = v2;
 
         const glm::dvec3 v3 = p.velocity + 0.5 * dt * k2v;
@@ -115,7 +138,7 @@ void ParticleSystem::stepRK4(double dt, double starMass, double starRadius, doub
         Particle tmp3 = p;
         tmp3.position = x3;
         tmp3.velocity = v3;
-        const glm::dvec3 k3v = computeAcceleration(tmp3, starMass);
+        const glm::dvec3 k3v = useRelativistic ? computeRelativisticAcceleration(tmp3, starMass) : computeAcceleration(tmp3, starMass);
         const glm::dvec3 k3x = v3;
 
         const glm::dvec3 v4 = p.velocity + dt * k3v;
@@ -123,7 +146,7 @@ void ParticleSystem::stepRK4(double dt, double starMass, double starRadius, doub
         Particle tmp4 = p;
         tmp4.position = x4;
         tmp4.velocity = v4;
-        const glm::dvec3 k4v = computeAcceleration(tmp4, starMass);
+        const glm::dvec3 k4v = useRelativistic ? computeRelativisticAcceleration(tmp4, starMass) : computeAcceleration(tmp4, starMass);
         const glm::dvec3 k4x = v4;
 
         p.position += (dt / 6.0) * (k1x + 2.0 * k2x + 2.0 * k3x + k4x);
@@ -138,16 +161,17 @@ void ParticleSystem::stepRK4(double dt, double starMass, double starRadius, doub
 }
 
 void ParticleSystem::step(double dt, IntegrationMethod method,
-                          double starMass, double starRadius, double maxVelocity) {
+              double starMass, double starRadius, double maxVelocity,
+              bool useRelativistic) {
     switch (method) {
         case IntegrationMethod::Euler:
-            stepEuler(dt, starMass, starRadius, maxVelocity);
+            stepEuler(dt, starMass, starRadius, maxVelocity, useRelativistic);
             break;
         case IntegrationMethod::Verlet:
-            stepVerlet(dt, starMass, starRadius, maxVelocity);
+            stepVerlet(dt, starMass, starRadius, maxVelocity, useRelativistic);
             break;
         case IntegrationMethod::RK4:
-            stepRK4(dt, starMass, starRadius, maxVelocity);
+            stepRK4(dt, starMass, starRadius, maxVelocity, useRelativistic);
             break;
     }
 }
@@ -170,3 +194,4 @@ std::size_t ParticleSystem::activeCount() const {
 }
 
 } // namespace nsim::simulation
+

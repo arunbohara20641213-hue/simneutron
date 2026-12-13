@@ -142,6 +142,7 @@ add_library(nsim_simulation
   src/Simulation/AccretionDisk.cpp
   src/Simulation/NeutronStar.cpp
   src/Simulation/Simulation.cpp
+  src/Simulation/Config.cpp
 )
 target_include_directories(nsim_simulation PUBLIC include)
 target_link_libraries(nsim_simulation PUBLIC nsim_physics)
@@ -197,7 +198,11 @@ if(NSIM_USE_OPENMP)
   find_package(OpenMP)
   if(OpenMP_FOUND)
     target_link_libraries(nsim_simulation PUBLIC OpenMP::OpenMP_CXX)
-    target_compile_options(nsim_simulation PUBLIC -fopenmp)
+    if(MSVC)
+      target_compile_options(nsim_simulation PUBLIC /openmp)
+    else()
+      target_compile_options(nsim_simulation PUBLIC -fopenmp)
+    endif()
   endif()
 endif()
 

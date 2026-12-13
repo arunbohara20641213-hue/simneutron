@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  build-and-test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        compiler: [gcc, clang]
+        exclude:
+          # clang on Windows is not universally available via default runners
+          - os: windows-latest
+            compiler: clang
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ clang libgl1-mesa-dev libx11-dev libxi-dev libxrandr-dev libxinerama-dev libxcursor-dev
+
+      - name: Install dependencies (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # MinGW-w64 is typically available on GH Actions Windows runners
+          Write-Host "Checking for MinGW..."
+          Get-Command g++ -ErrorAction SilentlyContinue || Write-Host "g++ not found on PATH"
+
+      - name: Configure CMake
+        shell: bash
+        working-directory: ${{ runner.workspace }}/neutronstar/simneutron
+        run: |
+          export PATH="/usr/bin:$PATH"
+          if [ "${{ matrix.compiler }}" = "clang" ]; then
+            export CXX=clang++
+            export CC=clang
+          else
+            export CXX=g++
+            export CC=gcc
+          fi
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNSIM_USE_OPENMP=ON -DNSIM_BUILD_TESTS=ON
+
+      - name: Build
+        shell: bash
+        working-directory: ${{ runner.workspace }}/neutronstar/simneutron
+        run: |
+          cmake --build build -j$(nproc)
+
+      - name: Run tests
+        shell: bash
+        working-directory: ${{ runner.workspace }}/neutronstar/simneutron/build
+        run: |
+          ctest --output-on-failure

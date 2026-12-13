@@ -1,21 +1,21 @@
 #version 460 core
 in vec3 vWorldPos;
 
-out vec4 fragColor;
-
 uniform vec3 cameraPos;
-uniform float pointSize;
 uniform vec3 color;
+
+out vec4 fragColor;
 
 void main()
 {
-    // Simple point sprite - just output color
-    // In a real app, we'd use glPointSize and GL_POINT_SPRITE
-    float size = pointSize;
+    // Circular point: discard corners outside the unit circle in point space
+    if (length(gl_PointCoord - vec2(0.5)) > 0.5) {
+        discard;
+    }
 
-    // Fade based on distance
+    // Fade based on distance from camera
     float dist = length(vWorldPos - cameraPos);
-    float alpha = smoothstep(50.0, 0.0, dist);
-    
+    float alpha = smoothstep(100.0, 0.0, dist);
+
     fragColor = vec4(color * alpha, alpha);
 }

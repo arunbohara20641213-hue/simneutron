@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <vector>
 
 #include "Rendering/Camera.hpp"
 #include "Rendering/Framebuffer.hpp"
@@ -29,12 +30,31 @@ public:
     void setDefaultShader(std::unique_ptr<Shader> shader) { defaultShader_ = std::move(shader); }
 
 private:
+    void initParticles();
+    void renderParticles(const nsim::simulation::Simulation& sim, const Camera& camera);
+    void initPhotonRays();
+    void renderPhotonRays(const nsim::simulation::Simulation& sim, const Camera& camera);
+
     std::unique_ptr<Framebuffer> framebuffer_;
     std::unique_ptr<Shader> defaultShader_;
     std::unique_ptr<Shader> diskShader_;
+    std::unique_ptr<Shader> particleShader_;
+    std::unique_ptr<Shader> photonShader_;
     std::unique_ptr<Mesh> starMesh_;
     std::unique_ptr<Mesh> diskMesh_;
     std::unique_ptr<Mesh> particleMesh_;
+
+    // Dynamic VBO for CPU-simulated particle positions (GL_POINTS)
+    unsigned int particleVAO_ = 0;
+    unsigned int particleVBO_ = 0;
+    std::size_t particleCapacity_ = 0;
+
+    // Photon ray VBO (GL_LINE_STRIP, static after init)
+    unsigned int photonVAO_ = 0;
+    unsigned int photonVBO_ = 0;
+    std::size_t photonVertexCount_ = 0;
+    int photonSamplesPerRay_ = 0;
+    std::vector<int> photonRayOffsets_;
 };
 
 } // namespace nsim::rendering
