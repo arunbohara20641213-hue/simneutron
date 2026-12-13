@@ -18,14 +18,13 @@ An interactive, real-time neutron star simulator: a 1.4 M☉ star wrapped in a p
 - 🧮 **Euler, Verlet and RK4 integrators** with sub-stepping, velocity capping and instability detection
 - ⚖️ **TOV solver** — relativistic stellar structure on a polytropic equation of state
 - 🌟 **HDR rendering** — `RGBA16F` offscreen framebuffer with a blit present pass
-- 🖥️ **Live control room** — seven ImGui panels driving every parameter mid-flight
+- 🖥️ **Live control room** — eight ImGui panels driving every parameter mid-flight
 - ⚡ **OpenMP-parallel** particle physics (optional build flag)
-
-**In development** 🚧
-
-- Particle point rendering — 20,000 particles simulated on the CPU, not drawn yet
-- Photon-ray visualization
-- ImPlot mass–radius curves
+- 💫 **Particle point rendering** — CPU-simulated particles drawn as glowing point sprites via a dynamic VBO
+- 🌠 **Photon-ray visualization** — gravitational lensing curves behind the existing Physics toggle
+- 📈 **ImPlot TOV mass–radius curves** — configurable polytropic EOS, density range and sample count
+- 💾 **Config persistence** — simulation parameters save to and load from `neutronstar_config.txt` across sessions
+- 🌌 **Relativistic particle dynamics** — Schwarzschild effective-potential correction produces orbital precession
 
 ## 📸 Screenshots
 
@@ -77,6 +76,7 @@ Each frame: poll input → `simulation.step()` × sub-steps → render scene →
 | Rotational velocity | `v = ωr` |
 | Equation of state | Polytropic `P = Kρ^γ` |
 | Stellar structure | TOV equations integrated numerically (`src/Physics/TOVSolver.cpp`) |
+| Relativistic particle acceleration | Schwarzschild effective-potential correction `-3GM·L²/(c²r⁴)·r̂` produces orbital precession |
 
 **Particle dynamics** — disk particles start on circular orbits (`v_orb = √(GM/r)`) with a `T(r) = T₀√(r_in/r)` temperature gradient, drift inward under a viscosity approximation, are deactivated if they fall inside the star, capped at `0.5 c`, and any non-finite state raises the instability flag in the **TOV** panel.
 
@@ -112,9 +112,10 @@ All panels are movable, resizable and closable; the layout persists in `imgui.in
 |---|---|
 | **Scientific Disclaimer** | Educational-use notice shown at startup. |
 | **Simulation** | Pause/resume and steer the clock — time scale, timestep, sub-stepping. |
-| **Physics** | Toggle Newtonian gravity, relativistic effects, photon rays and the accretion disk. |
-| **Neutron Star** | Live mass and radius of the star. |
+| **Physics** | Toggle Newtonian gravity, relativistic effects (actively changes particle dynamics), photon rays and the accretion disk. |
+| **Neutron Star** | Live mass, radius, Schwarzschild radius and compactness of the star. |
 | **TOV** | Simulation clock and the numerical-instability flag. |
+| **TOV Mass–Radius Curve** | Interactive mass–radius curve from the TOV solver; adjust K, gamma, density range and sample count live. |
 | **Visualization** | Disk on/off, particle count, inner/outer disk radii — the rendered annulus reshapes live. |
 | **Statistics** | Particle pool usage and total mechanical energy. |
 
@@ -132,6 +133,12 @@ GLFW window (1600×900, GL 4.6 core, vsync)
 │                                             │
 │   🌀 Disk mesh  (annulus; camera-light      │
 │      diffuse, inner-edge boost, outer fade) │
+│                                             │
+│   💫 Particle points (GL_POINTS via         │
+│      dynamic VBO; CPU-simulated pool)       │
+│                                             │
+│   🌠 Photon rays (gravitational lensing     │
+│      curves; behind Physics toggle)         │
 └─────────────────────────────────────────────┘
         │  glBlitFramebuffer (linear)
         ▼
@@ -184,15 +191,18 @@ Shader assets are copied to `<build>/assets/shaders` at configure time and found
 NeutronStarSimulator/
 ├── CMakeLists.txt              # Build system (FetchContent deps)
 ├── README.md                   # This file
+├── .github/
+│   └── workflows/
+│       └── ci.yml              # GitHub Actions: build + test on Ubuntu + Windows
 ├── assets/
-│   └── shaders/                # GLSL 460: star, disk, particle programs
+│   └── shaders/                # GLSL 460: star, disk, particle, photon programs
 ├── docs/
 │   └── screenshots/            # Demo GIF + captures from the running app
 ├── include/
 │   ├── Physics/                # Constants, Gravity, Relativity, Rotation,
 │   │   ...                     #   TOVSolver, EquationOfState (pure math)
 │   ├── Simulation/             # Particle, ParticleSystem, AccretionDisk,
-│   │   ...                     #   NeutronStar, Simulation
+│   │   ...                     #   NeutronStar, Simulation, Config (persistence)
 │   ├── Rendering/              # Shader, Camera, Mesh, Framebuffer, Renderer
 │   └── UI/                     # SimulationUI (Dear ImGui panels)
 ├── src/                        # Implementations + glad.c + main.cpp
@@ -217,21 +227,26 @@ Current status: **3/3 passing** ✅
 
 **Recently completed**
 
-- ✅ Fixed the black-scene bug (inverted mesh winding + face culling) and the always-black disk shader
-- ✅ Redesigned the first-launch panel layout — no more stacked/collapsed windows
-- ✅ Separated camera input from UI input; hardened shader-path and asset copying
+- ✅ Particle point rendering (CPU particles → dynamic VBO, shaders ready)
+- ✅ Photon-ray visualization behind the existing UI toggle
+- ✅ ImPlot TOV mass–radius curves
+- ✅ Config persistence (save/load on exit/startup)
+- ✅ Relativistic particle dynamics (Schwarzschild effective-potential correction)
+- ✅ GitHub Actions CI/CD (build + test on Ubuntu + Windows)
 
 **Next**
 
-- [ ] Particle point rendering (CPU particles → dynamic VBO, shaders ready)
-- [ ] Photon-ray visualization behind the existing UI toggle
-- [ ] ImPlot TOV mass–radius curves
-
-**Future**
-
 - [ ] Bloom / tonemapping on the HDR buffer
-- [ ] Compute-shader particles, relativistic geodesics
-- [ ] Magnetic-field visualization, multi-star systems
+- [ ] Compute-shader particles (offload 20k+ particle integration to GPU)
+- [ ] Magnetic-field visualization (dipole field lines, rotates with the star)
+- [ ] Multi-star systems (binary neutron stars, common-envelope interaction)
+- [ ] Full relativistic geodesics (replace Newtonian particle orbits)
+
+**Previously completed**
+
+- ✅ Fixed the black-scene bug (inverted mesh winding + face culling) and the always-black disk shader
+- ✅ Redesigned the first-launch panel layout — no more stacked/collapsed windows
+- ✅ Separated camera input from UI input; hardened shader-path and asset copying
 
 ## 🛠️ Troubleshooting
 
@@ -244,7 +259,7 @@ Current status: **3/3 passing** ✅
 
 ## ⚠️ Scientific Disclaimer & Limitations
 
-**This is an educational simulation, not a validated astrophysics model.** Newtonian particle dynamics are approximations, not full general-relativistic trajectories; the TOV result depends heavily on the chosen equation of state; relativistic quantities use Schwarzschild static-field approximations only; and the accretion disk is a simplified viscosity model, not MHD. Real neutron stars require nuclear physics, neutrino transport and magnetic fields. The simulator intentionally shows that a normal neutron star's radius lies **outside** its Schwarzschild radius — it is not a black hole.
+**This is an educational simulation, not a validated astrophysics model.** Newtonian particle dynamics are approximations, not full general-relativistic trajectories; the relativistic particle correction uses a Schwarzschild static-field effective-potential approximation (not full Kerr geodesics); the TOV result depends heavily on the chosen equation of state; relativistic quantities use Schwarzschild static-field approximations only; and the accretion disk is a simplified viscosity model, not MHD. Real neutron stars require nuclear physics, neutrino transport and magnetic fields. The simulator intentionally shows that a normal neutron star's radius lies **outside** its Schwarzschild radius — it is not a black hole.
 
 ## 📚 References
 
