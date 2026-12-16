@@ -45,6 +45,7 @@ private:
     bool showTOVPanel_ = true;
     bool showTOVCurvePanel_ = true;
     bool showVisualizationPanel_ = true;
+    bool showBloomPanel_ = true;
     bool showStatisticsPanel_ = true;
 
     // Scientific disclaimer

@@ -36,6 +36,12 @@ struct SimulationParams {
 
     // Numerical stability
     double maxVelocity = 0.5 * physics::c; // Cap at 50% of light speed
+
+    // Bloom post-processing
+    bool bloomEnabled = true;
+    float bloomThreshold = 1.0f;
+    float bloomIntensity = 0.6f;
+    int blurPasses = 2;
 };
 
 /**

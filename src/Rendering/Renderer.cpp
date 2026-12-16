@@ -42,6 +42,12 @@ Renderer::~Renderer() {
     if (photonVBO_ != 0) {
         glDeleteBuffers(1, &photonVBO_);
     }
+    if (quadVAO_ != 0) {
+        glDeleteVertexArrays(1, &quadVAO_);
+    }
+    if (quadVBO_ != 0) {
+        glDeleteBuffers(1, &quadVBO_);
+    }
 }
 
 void Renderer::init(int width, int height) {
@@ -97,6 +103,15 @@ void Renderer::init(int width, int height) {
         (assetDir / "photon.vert").string(),
         (assetDir / "photon.frag").string());
 
+    // Bloom shader (extract + blur + composite + tonemap)
+    bloomShader_ = std::make_unique<Shader>();
+    bloomShader_->loadFromFile(
+        (assetDir / "bloom.vert").string(),
+        (assetDir / "bloom.frag").string());
+
+    // Initialize bloom post-processing
+    initBloom();
+
     // Star mesh: unit sphere, scaled by the model matrix to the star radius.
     starMesh_ = std::make_unique<Mesh>();
     starMesh_->createSphere(1.0f, 48, 24);
@@ -118,6 +133,12 @@ void Renderer::init(int width, int height) {
 
 void Renderer::render(const Simulation& sim, const Camera& camera) {
     if (!framebuffer_) return;
+
+    // Sync bloom parameters from simulation
+    bloomEnabled_ = sim.params().bloomEnabled;
+    bloomThreshold_ = sim.params().bloomThreshold;
+    bloomIntensity_ = sim.params().bloomIntensity;
+    blurPasses_ = sim.params().blurPasses;
 
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_CULL_FACE);
@@ -181,23 +202,28 @@ void Renderer::render(const Simulation& sim, const Camera& camera) {
     }
 
     // Present the HDR framebuffer to the default framebuffer.
-    framebuffer_->unbind();
-
-    const int fbW = framebuffer_->width();
-    const int fbH = framebuffer_->height();
-
-    int windowW = 0, windowH = 0;
-    glfwGetFramebufferSize(glfwGetCurrentContext(), &windowW, &windowH);
-    if (windowW <= 0 || windowH <= 0) {
-        windowW = fbW;
-        windowH = fbH;
+    if (bloomEnabled_ && bloomShader_) {
+        renderBloom(camera);
     }
+    else {
+        framebuffer_->unbind();
 
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer_->id());
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-    glBlitFramebuffer(0, 0, fbW, fbH, 0, 0, windowW, windowH,
-                      GL_COLOR_BUFFER_BIT, GL_LINEAR);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+        const int fbW = framebuffer_->width();
+        const int fbH = framebuffer_->height();
+
+        int windowW = 0, windowH = 0;
+        glfwGetFramebufferSize(glfwGetCurrentContext(), &windowW, &windowH);
+        if (windowW <= 0 || windowH <= 0) {
+            windowW = fbW;
+            windowH = fbH;
+        }
+
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer_->id());
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+        glBlitFramebuffer(0, 0, fbW, fbH, 0, 0, windowW, windowH,
+                          GL_COLOR_BUFFER_BIT, GL_LINEAR);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    }
 }
 
 void Renderer::resize(int width, int height) {
@@ -384,6 +410,134 @@ void Renderer::renderPhotonRays(const Simulation& sim, const Camera& camera) {
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
     glLineWidth(1.0f);
+}
+
+void Renderer::initBloom() {
+    // Create bright-pass framebuffer (same size as main HDR buffer)
+    brightBuffer_ = std::make_unique<Framebuffer>();
+    brightBuffer_->create(framebuffer_->width(), framebuffer_->height());
+
+    // Create ping-pong framebuffers for blur passes
+    pingPongBuffer1_ = std::make_unique<Framebuffer>();
+    pingPongBuffer1_->create(framebuffer_->width(), framebuffer_->height());
+    pingPongBuffer2_ = std::make_unique<Framebuffer>();
+    pingPongBuffer2_->create(framebuffer_->width(), framebuffer_->height());
+
+    // Create full-screen quad (NDC coordinates: -1 to 1)
+    float quadVertices[] = {
+        // positions
+        -1.0f,  1.0f,
+        -1.0f, -1.0f,
+         1.0f, -1.0f,
+
+        -1.0f,  1.0f,
+         1.0f, -1.0f,
+         1.0f,  1.0f
+    };
+
+    glGenVertexArrays(1, &quadVAO_);
+    glGenBuffers(1, &quadVBO_);
+
+    glBindVertexArray(quadVAO_);
+    glBindBuffer(GL_ARRAY_BUFFER, quadVBO_);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(quadVertices), quadVertices, GL_STATIC_DRAW);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), (void*)0);
+    glEnableVertexAttribArray(0);
+    glBindVertexArray(0);
+
+    spdlog::info("Bloom post-processing initialized");
+}
+
+void Renderer::renderBloom(const Camera& camera) {
+    (void)camera;
+    if (!bloomShader_ || !brightBuffer_ || !pingPongBuffer1_ || !pingPongBuffer2_) return;
+
+    const int fbW = framebuffer_->width();
+    const int fbH = framebuffer_->height();
+    const float invW = 1.0f / static_cast<float>(fbW);
+    const float invH = 1.0f / static_cast<float>(fbH);
+
+    bloomShader_->use();
+    bloomShader_->setVec2("pixelSize", glm::vec2(invW, invH));
+    bloomShader_->setFloat("threshold", bloomThreshold_);
+    bloomShader_->setFloat("intensity", bloomIntensity_);
+
+    // --- Pass 0: Extract bright pixels from HDR scene → brightBuffer_ ---
+    brightBuffer_->bind();
+    glViewport(0, 0, fbW, fbH);
+    glClear(GL_COLOR_BUFFER_BIT);
+    bloomShader_->setInt("mode", 0);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, framebuffer_->colorTexture());
+    bloomShader_->setInt("sceneTexture", 0);
+    bloomShader_->setInt("bloomTexture", 1);
+    glBindVertexArray(quadVAO_);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    brightBuffer_->unbind();
+
+    // --- Pass 1-2N: Ping-pong Gaussian blur ---
+    // Horizontal blur: brightBuffer_ → pingPongBuffer1_
+    // Vertical blur: pingPongBuffer1_ → pingPongBuffer2_
+    // Repeat blurPasses_ times
+    bool firstIteration = true;
+    for (int pass = 0; pass < blurPasses_; ++pass) {
+        // Horizontal blur
+        pingPongBuffer1_->bind();
+        glViewport(0, 0, fbW, fbH);
+        glClear(GL_COLOR_BUFFER_BIT);
+        bloomShader_->setInt("mode", 1);
+        glActiveTexture(GL_TEXTURE0);
+        if (firstIteration) {
+            glBindTexture(GL_TEXTURE_2D, brightBuffer_->colorTexture());
+        }
+        else {
+            glBindTexture(GL_TEXTURE_2D, pingPongBuffer2_->colorTexture());
+        }
+        bloomShader_->setInt("sceneTexture", 0);
+        bloomShader_->setInt("bloomTexture", 1);
+        glBindVertexArray(quadVAO_);
+        glDrawArrays(GL_TRIANGLES, 0, 6);
+        pingPongBuffer1_->unbind();
+        firstIteration = false;
+
+        // Vertical blur
+        pingPongBuffer2_->bind();
+        glViewport(0, 0, fbW, fbH);
+        glClear(GL_COLOR_BUFFER_BIT);
+        bloomShader_->setInt("mode", 2);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, pingPongBuffer1_->colorTexture());
+        bloomShader_->setInt("sceneTexture", 0);
+        bloomShader_->setInt("bloomTexture", 1);
+        glBindVertexArray(quadVAO_);
+        glDrawArrays(GL_TRIANGLES, 0, 6);
+        pingPongBuffer2_->unbind();
+    }
+
+    // --- Final pass: Composite original + blurred bloom + tonemap → default framebuffer ---
+    // Draw to default framebuffer (window)
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    int windowW = 0, windowH = 0;
+    glfwGetFramebufferSize(glfwGetCurrentContext(), &windowW, &windowH);
+    if (windowW <= 0 || windowH <= 0) {
+        windowW = fbW;
+        windowH = fbH;
+    }
+    glViewport(0, 0, windowW, windowH);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    bloomShader_->setInt("mode", 3);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, framebuffer_->colorTexture());
+    bloomShader_->setInt("sceneTexture", 0);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, pingPongBuffer2_->colorTexture());
+    bloomShader_->setInt("bloomTexture", 1);
+    glBindVertexArray(quadVAO_);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    glBindVertexArray(0);
+
+    // Restore active texture
+    glActiveTexture(GL_TEXTURE0);
 }
 
 } // namespace nsim::rendering

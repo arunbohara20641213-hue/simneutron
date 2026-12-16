@@ -34,12 +34,15 @@ private:
     void renderParticles(const nsim::simulation::Simulation& sim, const Camera& camera);
     void initPhotonRays();
     void renderPhotonRays(const nsim::simulation::Simulation& sim, const Camera& camera);
+    void initBloom();
+    void renderBloom(const Camera& camera);
 
     std::unique_ptr<Framebuffer> framebuffer_;
     std::unique_ptr<Shader> defaultShader_;
     std::unique_ptr<Shader> diskShader_;
     std::unique_ptr<Shader> particleShader_;
     std::unique_ptr<Shader> photonShader_;
+    std::unique_ptr<Shader> bloomShader_;
     std::unique_ptr<Mesh> starMesh_;
     std::unique_ptr<Mesh> diskMesh_;
     std::unique_ptr<Mesh> particleMesh_;
@@ -55,6 +58,21 @@ private:
     std::size_t photonVertexCount_ = 0;
     int photonSamplesPerRay_ = 0;
     std::vector<int> photonRayOffsets_;
+
+    // Bloom framebuffers (ping-pong for blur passes)
+    std::unique_ptr<Framebuffer> brightBuffer_;
+    std::unique_ptr<Framebuffer> pingPongBuffer1_;
+    std::unique_ptr<Framebuffer> pingPongBuffer2_;
+
+    // Full-screen quad for bloom post-processing
+    unsigned int quadVAO_ = 0;
+    unsigned int quadVBO_ = 0;
+
+    // Bloom parameters
+    bool bloomEnabled_ = true;
+    float bloomThreshold_ = 1.0f;
+    float bloomIntensity_ = 0.6f;
+    int blurPasses_ = 2;
 };
 
 } // namespace nsim::rendering

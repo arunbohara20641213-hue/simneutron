@@ -102,6 +102,23 @@ void SimulationUI::render(nsim::simulation::Simulation& simulation) {
         ImGui::End();
     }
 
+    if (showBloomPanel_) {
+        ImGui::SetNextWindowPos(ImVec2(310.0f, 410.0f), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(290.0f, 170.0f), ImGuiCond_FirstUseEver);
+        ImGui::Begin("Bloom", &showBloomPanel_);
+        ImGui::Checkbox("Enabled", &simulation.params().bloomEnabled);
+        {
+            const double min = 0.0; const double max = 5.0;
+            ImGui::SliderScalar("Threshold", ImGuiDataType_Double, &simulation.params().bloomThreshold, &min, &max, "%.2f");
+        }
+        {
+            const double min = 0.0; const double max = 2.0;
+            ImGui::SliderScalar("Intensity", ImGuiDataType_Double, &simulation.params().bloomIntensity, &min, &max, "%.2f");
+        }
+        ImGui::SliderInt("Blur Passes", &simulation.params().blurPasses, 1, 5);
+        ImGui::End();
+    }
+
     if (showStatisticsPanel_) {
         ImGui::SetNextWindowPos(ImVec2(620.0f, 20.0f), ImGuiCond_FirstUseEver);
         ImGui::SetNextWindowSize(ImVec2(250.0f, 90.0f), ImGuiCond_FirstUseEver);

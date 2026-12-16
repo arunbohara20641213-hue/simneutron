@@ -59,6 +59,10 @@ bool Config::load(SimulationParams& params) const {
             else if (k == "disk_temperature") params.diskTemperature = std::stod(v);
             else if (k == "disk_viscosity") params.diskViscosity = std::stod(v);
             else if (k == "max_velocity") params.maxVelocity = std::stod(v);
+            else if (k == "bloom_enabled") params.bloomEnabled = (v == "1" || v == "true" || v == "True");
+            else if (k == "bloom_threshold") params.bloomThreshold = static_cast<float>(std::stod(v));
+            else if (k == "bloom_intensity") params.bloomIntensity = static_cast<float>(std::stod(v));
+            else if (k == "blur_passes") params.blurPasses = std::stoi(v);
         } catch (...) {
             // Skip malformed lines, keep defaults for that field
         }
@@ -90,6 +94,10 @@ void Config::save(const SimulationParams& params) const {
     file << "disk_temperature=" << params.diskTemperature << "\n";
     file << "disk_viscosity=" << params.diskViscosity << "\n";
     file << "max_velocity=" << params.maxVelocity << "\n";
+    file << "bloom_enabled=" << (params.bloomEnabled ? "true" : "false") << "\n";
+    file << "bloom_threshold=" << params.bloomThreshold << "\n";
+    file << "bloom_intensity=" << params.bloomIntensity << "\n";
+    file << "blur_passes=" << params.blurPasses << "\n";
 }
 
 std::string Config::methodName(IntegrationMethod method) {
